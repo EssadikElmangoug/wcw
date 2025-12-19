@@ -15,4 +15,8 @@ README.md
 Dockerfile
 .dockerignore
 docker-compose.yml
+DOCKER.md
+
+# Note: firebase.ts and other source files are included in the build
+
 

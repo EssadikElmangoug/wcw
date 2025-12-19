@@ -1,11 +1,20 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MANUAL_CONTENT } from './constants';
 import InteractiveTriad from './components/InteractiveTriad';
 import SupervisorChat from './components/SupervisorChat';
 import QuickReferenceGuide from './components/QuickReferenceGuide';
 import SupervisorTools from './components/SupervisorTools';
-import { Share2, MessageSquare, Menu, X, ClipboardList, Book, ChevronRight, Layout, PenTool, Lock, ShieldCheck, Folder, ExternalLink, FileText, Sparkles } from 'lucide-react';
+import { Share2, MessageSquare, Menu, X, ClipboardList, Book, ChevronRight, Layout, PenTool, Lock, ShieldCheck, Folder, ExternalLink, FileText, Sparkles, Mail, Loader2 } from 'lucide-react';
+import { auth, googleProvider } from './firebase';
+import { 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword,
+  signInWithPopup, 
+  signOut, 
+  onAuthStateChanged,
+  User 
+} from 'firebase/auth';
 
 // Define the view states. 
 // 'manual' views use the chapter ID. 
@@ -16,33 +25,130 @@ const LOGO_URL = "https://static1.squarespace.com/static/64515572236526132333066
 
 const App: React.FC = () => {
   // Auth State
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [loginError, setLoginError] = useState(false);
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   // Default to the first chapter of the manual
   const [currentView, setCurrentView] = useState<ViewState>(MANUAL_CONTENT[0].id);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Listen for auth state changes
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      // Only set user if authenticated, otherwise clear it
+      setUser(currentUser);
+      setLoading(false);
+      
+      // If user becomes unauthenticated, reset the view to prevent access
+      if (!currentUser) {
+        setCurrentView(MANUAL_CONTENT[0].id);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
   const isToolView = (view: ViewState) => ['tool_triad', 'tool_quick_ref', 'tool_ai', 'tool_supervision'].includes(view);
 
   const handleNavClick = (view: ViewState) => {
+    // Ensure user is authenticated before allowing navigation
+    if (!user) {
+      return;
+    }
     setCurrentView(view);
     setMobileMenuOpen(false);
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Hardcoded password for internal access control
-    if (passwordInput.toLowerCase() === 'wellness') {
-      setIsAuthenticated(true);
-      setLoginError(false);
-    } else {
-      setLoginError(true);
+    setLoginError('');
+    setIsSigningIn(true);
+
+    try {
+      await signInWithEmailAndPassword(auth, emailInput, passwordInput);
+      // Auth state will be updated via onAuthStateChanged
+    } catch (error: any) {
+      setLoginError(error.message || 'Failed to sign in. Please check your credentials.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleEmailSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+
+    // Validate passwords match
+    if (passwordInput !== confirmPasswordInput) {
+      setLoginError('Passwords do not match.');
+      return;
+    }
+
+    // Validate password length
+    if (passwordInput.length < 6) {
+      setLoginError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsSigningIn(true);
+
+    try {
+      await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
+      // Auth state will be updated via onAuthStateChanged
+      // Clear form
+      setPasswordInput('');
+      setConfirmPasswordInput('');
+    } catch (error: any) {
+      let errorMessage = 'Failed to create account.';
+      if (error.code === 'auth/email-already-in-use') {
+        errorMessage = 'This email is already registered. Please sign in instead.';
+      } else if (error.code === 'auth/invalid-email') {
+        errorMessage = 'Invalid email address.';
+      } else if (error.code === 'auth/weak-password') {
+        errorMessage = 'Password is too weak.';
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+      setLoginError(errorMessage);
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setLoginError('');
+    setIsSigningIn(true);
+
+    try {
+      await signInWithPopup(auth, googleProvider);
+      // Auth state will be updated via onAuthStateChanged
+    } catch (error: any) {
+      setLoginError(error.message || 'Failed to sign in with Google.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+    } catch (error: any) {
+      console.error('Error signing out:', error);
     }
   };
 
   const renderContent = () => {
+    // Additional protection: ensure user is authenticated before rendering any content
+    if (!user) {
+      return null; // This shouldn't happen, but adds extra safety
+    }
+
     if (currentView === 'tool_triad') return <div className="h-full flex flex-col"><InteractiveTriad /></div>;
     if (currentView === 'tool_quick_ref') return <QuickReferenceGuide />;
     if (currentView === 'tool_ai') return <div className="max-w-4xl mx-auto"><SupervisorChat /></div>;
@@ -111,8 +217,20 @@ const App: React.FC = () => {
     );
   };
 
+  // --- LOADING SCREEN ---
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-4" />
+          <p className="text-slate-600">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
   // --- AUTH SCREEN RENDER ---
-  if (!isAuthenticated) {
+  if (!user) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 border border-slate-200">
@@ -129,9 +247,61 @@ const App: React.FC = () => {
             <p className="text-slate-500 mt-2">Protected Internal Document</p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
+          {/* Toggle between Sign In and Sign Up */}
+          <div className="flex bg-slate-100 rounded-lg p-1 mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setIsSignUp(false);
+                setLoginError('');
+                setPasswordInput('');
+                setConfirmPasswordInput('');
+              }}
+              className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all ${
+                !isSignUp
+                  ? 'bg-white text-indigo-600 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsSignUp(true);
+                setLoginError('');
+                setPasswordInput('');
+                setConfirmPasswordInput('');
+              }}
+              className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all ${
+                isSignUp
+                  ? 'bg-white text-indigo-600 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <form onSubmit={isSignUp ? handleEmailSignup : handleEmailLogin} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Access Password</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Email Address</label>
+              <div className="relative">
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                <input
+                  type="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all outline-none"
+                  placeholder="Enter your email"
+                  required
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                 <input
@@ -139,28 +309,84 @@ const App: React.FC = () => {
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all outline-none"
-                  placeholder="Enter employee password"
-                  autoFocus
+                  placeholder={isSignUp ? "Create a password (min. 6 characters)" : "Enter your password"}
+                  required
+                  minLength={isSignUp ? 6 : undefined}
                 />
               </div>
             </div>
 
+            {isSignUp && (
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Confirm Password</label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                  <input
+                    type="password"
+                    value={confirmPasswordInput}
+                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                    className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all outline-none"
+                    placeholder="Confirm your password"
+                    required
+                    minLength={6}
+                  />
+                </div>
+              </div>
+            )}
+
             {loginError && (
-              <div className="text-red-500 text-sm text-center bg-red-50 p-2 rounded-lg border border-red-100">
-                Incorrect password. Please try again.
+              <div className="text-red-500 text-sm text-center bg-red-50 p-3 rounded-lg border border-red-100">
+                {loginError}
               </div>
             )}
 
             <button
               type="submit"
-              className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors shadow-sm"
+              disabled={isSigningIn}
+              className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
-              Access Manual
+              {isSigningIn ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {isSignUp ? 'Creating account...' : 'Signing in...'}
+                </>
+              ) : (
+                isSignUp ? 'Create Account' : 'Sign In with Email'
+              )}
             </button>
 
-            <div className="text-center mt-4">
-               <span className="text-xs text-slate-400">Hint for demo: wellness</span>
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-slate-300"></div>
+              </div>
+              <div className="relative flex justify-center text-sm">
+                <span className="px-2 bg-white text-slate-500">Or continue with</span>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={isSigningIn}
+              className="w-full bg-white text-slate-700 py-3 rounded-lg font-semibold border-2 border-slate-300 hover:border-slate-400 hover:bg-slate-50 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            >
+              {isSigningIn ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  <svg className="w-5 h-5" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                  </svg>
+                  Sign in with Google
+                </>
+              )}
+            </button>
           </form>
         </div>
       </div>
@@ -168,6 +394,11 @@ const App: React.FC = () => {
   }
 
   // --- MAIN APP RENDER ---
+  // Double-check: ensure user is authenticated before rendering main app
+  if (!user) {
+    return null; // This should never happen due to earlier check, but adds extra safety
+  }
+
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-100">
       
@@ -288,8 +519,13 @@ const App: React.FC = () => {
         </div>
 
         <div className="p-4 bg-slate-950 border-t border-slate-900 flex justify-between items-center text-xs text-slate-500">
+          <div className="flex flex-col">
           <span>Confidential</span>
-          <button onClick={() => setIsAuthenticated(false)} className="hover:text-white transition-colors">Log Out</button>
+            {user.email && (
+              <span className="text-slate-400 text-[10px] mt-1 truncate max-w-[200px]">{user.email}</span>
+            )}
+          </div>
+          <button onClick={handleLogout} className="hover:text-white transition-colors">Log Out</button>
         </div>
       </aside>
 
