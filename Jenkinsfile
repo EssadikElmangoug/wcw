@@ -6,6 +6,15 @@ pipeline {
     }
 
     stages {
+
+        stage('Prepare Env') {
+            steps {
+                sh '''
+                    cp /var/lib/jenkins/workspace/wcw/.env .env
+                '''
+            }
+        }
+
         stage('Install Dependencies') {
             steps {
                 sh 'npm install'
