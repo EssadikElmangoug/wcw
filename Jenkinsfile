@@ -10,7 +10,7 @@ pipeline {
         stage('Prepare Env') {
             steps {
                 sh '''
-                    cp /root/WCWAPP/.env .env
+                    cp /etc/react-envs/wcw.env .env
                 '''
             }
         }
