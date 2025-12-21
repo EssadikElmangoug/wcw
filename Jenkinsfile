@@ -10,7 +10,7 @@ pipeline {
         stage('Prepare Env') {
             steps {
                 sh '''
-                    cp /var/lib/jenkins/workspace/wcw/.env .env
+                    cp /root/WCWAPP/.env .env
                 '''
             }
         }
